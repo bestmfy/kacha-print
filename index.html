@@ -491,6 +491,62 @@ dialog.galleryDialog{width:min(685px,95vw)}
  #tripPlacement button{gap:4px;font-size:13px}
  #tripPlacement svg{width:15px}
 }
+/* Export preview stays small. Only the downloadable page uses full resolution. */
+.exportDialog{width:min(500px,95vw)}
+.exportDialog #modalBody{padding-top:15px;padding-bottom:14px;line-height:1.52}
+.paperHeader{display:flex;align-items:center;gap:18px;background:#f5f5f2;border-radius:12px;padding:12px 16px;font-size:13px;color:#585952}
+.paperHeader b{display:block;color:var(--ink);font-size:15px}
+.paperHeader b span{display:inline-block}
+.paperHeader #paperProof{max-width:33%;max-height:86px;margin:0}
+#exportPixels{font-variant-numeric:tabular-nums;font-weight:550;color:#41423c}
+.qualityOptions,.fileChoices{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+.qualityOptions{margin-top:14px}
+.qualityOptions button{border:1px solid #ddded9;border-radius:10px;font-size:15px;height:43px;gap:7px}
+.qualityOptions button span{font-size:13px;font-weight:470}
+.qualityOptions button[aria-pressed=true]{border-color:#242520;box-shadow:inset 0 0 0 1px #242520;background:#fff7cf}
+#resolutionHint,#sourceHelp,#batchHint{font-size:13px;line-height:1.5;color:#65665f;margin-top:7px}
+.sharpRow{gap:10px;margin:10px 0}
+.sharpRow label{font-size:14px}
+#modalBody #compareSharp{margin-right:auto;font-size:13px;min-height:35px}
+#compareSharp[aria-expanded=true] svg,#sourceReport[open] summary svg:last-child{transform:rotate(180deg)}
+#sharpTrial{padding:10px 13px;border-radius:10px;margin-bottom:11px;background:#f5f5f1;font-size:13px}
+#getSharp{margin-top:7px;height:34px;font-size:14px;display:block}
+#sourceReport{border-block:1px solid var(--line);margin-top:0}
+#sourceReport summary{list-style:none;padding:10px 0;display:flex;align-items:center;gap:8px;font-size:14px;font-weight:550;color:#35604d}
+#sourceReport summary::-webkit-details-marker{display:none}
+#sourceReport summary svg:last-child{width:16px;margin-left:auto}
+#sourceReport.caution summary,.sourceRow.low b{color:#9d4618}
+#sourceHelp{margin-top:0}
+#sourceRows{max-height:164px;overflow:auto;margin:8px 0}
+.sourceRow{width:100%;display:grid;grid-template-columns:34px 1fr 48px 74px 17px;gap:6px;align-items:center;text-align:left;font-weight:480;padding:5px 2px;font-size:13px;font-variant-numeric:tabular-nums}
+.sourceRow img{width:34px;height:34px;object-fit:cover;border-radius:5px}
+.sourceRow span:nth-of-type(2){color:#65665f}
+.sourceRow b{text-align:right;font-weight:600}
+.sourceRow:hover{background:#f7f7f3}
+#modalBody .fileChoices .radio{margin:12px 0 0;gap:9px;padding:9px 12px;font-weight:620}
+.exportDialog #modalBody #exportNote{padding:10px 12px;line-height:1.56;margin:11px 0 0}
+.exportDialog .dialogBtns{padding-top:12px;margin-top:0;background:white;position:sticky;bottom:0;padding-bottom:3px}
+.exportDialog .dialogBtns button{padding-inline:8px}
+.exportDialog #saveFile{flex:1.44}
+@media(max-width:450px){
+ .exportDialog #modalBody{padding:12px 15px}
+ .paperHeader{gap:13px;padding:10px 12px}
+ .paperHeader b,.qualityOptions button{font-size:14px}
+ .paperHeader #paperProof{max-height:71px}
+ #modalBody .fileChoices .radio{padding:8px;gap:6px}
+ .qualityOptions button{height:40px}
+ .exportDialog .dialogBtns button{gap:5px}
+ .exportDialog #saveFile{font-size:14px;padding-inline:4px}
+}
+@media(max-width:355px){
+ .exportDialog .dialogBtns svg{display:none}
+ .fileChoices .radio small{font-size:12px}
+ .paperHeader{gap:8px;padding:8px}
+ .paperHeader #paperProof{max-width:29%}
+ .paperHeader b{font-size:12px}
+ #sourceReport summary{font-size:13px;gap:5px}
+ #resolutionHint{font-size:12px}
+}
 </style>
 </head>
 <body>
@@ -539,7 +595,7 @@ dialog.galleryDialog{width:min(685px,95vw)}
 </aside>
 <div id="desk" class="desk">
   <div class="deskbar">
-    <div class="row spec"><i data-i="paper"></i><b>Postcard</b><span>·</span>300 dpi</div>
+    <div class="row spec"><i data-i="paper"></i><b>Postcard</b><span>·</span><span id="density">600 ppi</span></div>
     <div class="viewSwitch" role="group" aria-label="预览模式"><button data-view="paper">相纸</button><button data-view="finished">成品</button></div>
     <div class="row actions">
       <button class="icon" aria-label="撤销" title="撤销" id="undo"><i data-i="undo"></i></button>
@@ -693,18 +749,20 @@ const PaperFiles = (() => {
     }
   }
 
-  function jpeg(canvas, quality = 0.98) {
-    const raw = atob(canvas.toDataURL('image/jpeg', quality).split(',')[1]);
-    const data = new Uint8Array(raw.length);
-    for (let i = 0; i < raw.length; i++) data[i] = raw.charCodeAt(i);
+  // Use a Blob rather than a base64 copy of an entire high-resolution page.
+  async function jpeg(canvas, ppi = 300) {
+    const blob = await new Promise(resolve => canvas.toBlob(resolve,'image/jpeg',1));
+    if (!blob || blob.type !== 'image/jpeg') throw Error('JPG 编码失败，请尝试标准画质。');
+    const data = new Uint8Array(await blob.arrayBuffer());
+    const hi=ppi>>8, lo=ppi&255;
     for (const {marker, i, size} of segments(data)) {
-      if (marker === 0xe0 && size >= 16 && raw.startsWith('JFIF\0', i + 4)) {
-        data.set([1, 1, 44, 1, 44], i + 11); // inches, 300, 300
+      if (marker === 0xe0 && size >= 16 && word(data,i+4)===0x4a46 && word(data,i+6)===0x4946 && !data[i+8]) {
+        data.set([1, hi, lo, hi, lo], i + 11); // pixels per inch
         return data;
       }
     }
     const result = new Uint8Array(data.length + 18);
-    result.set([255,216,255,224,0,16,74,70,73,70,0,1,2,1,1,44,1,44,0,0]);
+    result.set([255,216,255,224,0,16,74,70,73,70,0,1,2,1,hi,lo,hi,lo,0,0]);
     result.set(data.subarray(2), 20);
     return result;
   }
@@ -718,6 +776,13 @@ const PaperFiles = (() => {
     throw Error('无法读取 JPG 尺寸');
   }
 
+  // Keep finished pages as immutable blob parts. The browser can spool them
+  // outside the JS heap while later pages are rendered on the same canvas.
+  function batchPage(bytes, fmt) {
+    const blob = new Blob([bytes], {type:'image/jpeg'});
+    return fmt === 'pdf' ? {blob, pixels:jpegSize(bytes)} : {blob, crc:crc32(bytes)};
+  }
+
   // Use exact physical page dimensions. Avoid a second JPEG compression.
   function pdf(pages, widthMm, heightMm) {
     if (!pages.length || !(widthMm > 0 && heightMm > 0)) throw Error('请检查 PDF 页面尺寸和数量');
@@ -726,14 +791,14 @@ const PaperFiles = (() => {
     let length = 0;
     function write(value) {
       const part = typeof value === 'string' ? encode(value) : value;
-      length += part.length;
+      length += part.size ?? part.length;
       parts.push(part);
     }
     function object(fields, stream) {
       offsets.push(length);
       write(`${offsets.length - 1} 0 obj\n<< ${fields}`);
       if (stream) {
-        write(` /Length ${stream.length} >>\nstream\n`);
+        write(` /Length ${stream.size ?? stream.length} >>\nstream\n`);
         write(stream);
         write('\nendstream');
       } else write(' >>');
@@ -743,10 +808,10 @@ const PaperFiles = (() => {
     object('/Type /Catalog /Pages 2 0 R /ViewerPreferences << /PrintScaling /None >>');
     object(`/Type /Pages /Count ${pages.length} /Kids [${pages.map((_, i) => (4 + 2*i) + ' 0 R').join(' ')}]`);
     object('', encode(`q\n${w} 0 0 ${h} 0 0 cm\n/Im Do\nQ`));
-    pages.forEach((bytes, i) => {
-      const [x, y] = jpegSize(bytes);
+    pages.forEach((page, i) => {
+      const [x, y] = page.pixels ?? jpegSize(page);
       object(`/Type /Page /Parent 2 0 R /MediaBox [0 0 ${w} ${h}] /Resources << /XObject << /Im ${5 + 2*i} 0 R >> >> /Contents 3 0 R`);
-      object(`/Type /XObject /Subtype /Image /Width ${x} /Height ${y} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode`, bytes);
+      object(`/Type /XObject /Subtype /Image /Width ${x} /Height ${y} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode`, page.blob ?? page);
     });
     const xref = length;
     write(`xref\n0 ${offsets.length}\n0000000000 65535 f \n`);
@@ -771,7 +836,8 @@ const PaperFiles = (() => {
     const time = (now.getHours()<<11) | (now.getMinutes()<<5) | (now.getSeconds()>>1);
     const date = ((now.getFullYear()-1980)<<9) | ((now.getMonth()+1)<<5) | now.getDate();
     let offset = 0, dirSize = 0;
-    for (const {name, bytes} of entries) {
+    for (const {name, bytes:page} of entries) {
+      const bytes = page.blob ?? page, size = bytes.size ?? bytes.length;
       const filename = encode(name);
       if (filename.length > 65535) throw Error('文件名过长');
       const header = new DataView(new ArrayBuffer(30));
@@ -780,9 +846,9 @@ const PaperFiles = (() => {
       header.setUint16(6, 0x0800, true); // UTF-8
       header.setUint16(10, time, true);
       header.setUint16(12, date, true);
-      header.setUint32(14, crc32(bytes), true);
-      header.setUint32(18, bytes.length, true);
-      header.setUint32(22, bytes.length, true);
+      header.setUint32(14, page.crc ?? crc32(bytes), true);
+      header.setUint32(18, size, true);
+      header.setUint32(22, size, true);
       header.setUint16(26, filename.length, true);
       data.push(header, filename, bytes);
 
@@ -792,7 +858,7 @@ const PaperFiles = (() => {
       new Uint8Array(central.buffer, 6, 26).set(new Uint8Array(header.buffer, 4));
       central.setUint32(42, offset, true);
       directory.push(central, filename);
-      offset += 30 + filename.length + bytes.length;
+      offset += 30 + filename.length + size;
       dirSize += 46 + filename.length;
     }
     if (entries.length >= 65535 || offset + dirSize >= 0xffffffff) throw Error('文件过多，请分批导出');
@@ -804,7 +870,7 @@ const PaperFiles = (() => {
     end.setUint32(16, offset, true);
     return new Blob([...data, ...directory, end], {type: 'application/zip'});
   }
-  return { jpeg, pdf, zip };
+  return { jpeg, batchPage, pdf, zip };
 })();
 
 // Read only the capture clock. Preserve wall time (no timezone conversion),
@@ -1042,7 +1108,7 @@ function newCanvas(w,h){
   el.width=w;el.height=h
   return el
 }
-function paintCard(ctx,box,theme=themeFor(),demo=false,film=currentFilm(),draft=null){
+function paintCard(ctx,box,theme=themeFor(),demo=false,film=currentFilm(),draft=null,output=null){
   const p=photoAt(box.start)
   const imprint=!demo&&p?tripPlan(box,theme,draft):null
   ctx.save()
@@ -1054,27 +1120,31 @@ function paintCard(ctx,box,theme=themeFor(),demo=false,film=currentFilm(),draft=
   if(film?.paper)Film.paper(ctx,box,theme,film.amount)
   for(const [i,f] of box.frames.entries()){
     const pic=demo?samples[i%samples.length]:photoAt(f.index)
-    if(pic&&film)Film.photo(ctx,f,pic,theme,film)
+    if(pic&&film)Film.photo(ctx,f,pic,theme,film,output)
     else if(pic)drawPhoto(ctx,f,pic,theme)
     else{ctx.fillStyle='white';ctx.fillRect(f.x,f.y,f.w,f.h)}
+    if(pic&&output?.sharp)sharpenPhoto(ctx,f,pic,output.ppi,film?.paper)
   }
   if(imprint?.draw)imprint.draw(ctx)
   else if(p||demo)caption(ctx,box,demo?'Summer':nameFor(p),theme)
   ctx.restore()
   return imprint
 }
-function placeCard(ctx,card,theme=themeFor(),film=currentFilm()){
+function placeCard(ctx,card,theme=themeFor(),film=currentFilm(),output=null){
   ctx.save()
   ctx.translate(card.x,card.y)
   if(card.spin){ctx.translate(card.w,0);ctx.rotate(Math.PI/2)}
-  paintCard(ctx,card.box,theme,false,film)
+  paintCard(ctx,card.box,theme,false,film,null,output)
   ctx.restore()
 }
-function drawPage(canvas,page,preview=true,correction=null,proof=null){
-  const {px,py,W,H,cards:placed,finished}=scene(page,preview)
+function drawPage(canvas,page,preview=true,correction=null,proof=null,output=null){
+  const sheet=scene(page,preview)
+  const {W,H,cards:placed,finished}=sheet
+  const {px,py}=output?printPixels(sheet,output.ppi):sheet
   const cards=proof?.cards??placed
   if(canvas.width!==px||canvas.height!==py){canvas.width=px;canvas.height=py}
-  const ctx=canvas.getContext('2d')
+  const ctx=canvas.getContext('2d',output?{willReadFrequently:output.sharp}:undefined)
+  if(!ctx)throw Error('可用内存不足，请选择标准画质或逐页导出。')
   ctx.setTransform(px/W,0,0,py/H,0,0)
   ctx.clearRect(0,0,W,H)
   if(!finished){ctx.fillStyle='white';ctx.fillRect(0,0,W,H)}
@@ -1084,11 +1154,73 @@ function drawPage(canvas,page,preview=true,correction=null,proof=null){
     ctx.translate(W/2+dx,H/2+dy);ctx.scale(sx,sy);ctx.translate(-W/2,-H/2)
   }
   for(const [i,card] of cards.entries())if(preview||photoAt(card.start)){
-    if(proof)placeCard(ctx,card,themeFor(),i?proof.film:null)
-    else placeCard(ctx,card)
+    const effect=proof&&!proof.compareSharp?(i?proof.film:null):currentFilm()
+    placeCard(ctx,card,themeFor(),effect,proof?.compareSharp?{...output,sharp:i===1}:output)
   }
   if(!finished)drawGuides(ctx,cards,preview)
   return canvas
+}
+
+// Export density is independent of the editor canvas and the printer's dot grid.
+// Neither the correction profiles nor the underlying dimensions depend on it.
+const printOptions={ppi:600,sharp:true}
+function printPixels({W,H},ppi=printOptions.ppi){
+  return {px:Math.round(W*ppi/25.4),py:Math.round(H*ppi/25.4)}
+}
+
+// Only apply a bounded luma correction to photographs, before lettering and
+// trim marks. Read at most one photo region, never the whole 8 MP page.
+function sharpenPhoto(ctx,f,p,ppi,paper){
+  const {img,c,factor}=getFit(f,p)
+  const width=Math.min(f.w,(c.turn%2?img.height:img.width)*factor)
+  const height=Math.min(f.h,(c.turn%2?img.width:img.height)*factor)
+  const m=ctx.getTransform()
+  const cx=f.x+f.w/2,cy=f.y+f.h/2
+  const x=m.a*cx+m.c*cy+m.e,y=m.b*cx+m.d*cy+m.f
+  // Axis-aligned after either 0 or 90 degrees. Exclude any fit bars,
+  // fractional window edge and simulated recessed rim.
+  const border=paper ? .65 : 0
+  const dx=(Math.abs(m.a)*(width-2*border)+Math.abs(m.c)*(height-2*border))/2
+  const dy=(Math.abs(m.b)*(width-2*border)+Math.abs(m.d)*(height-2*border))/2
+  const left=Math.max(0,Math.ceil(x-dx)),top=Math.max(0,Math.ceil(y-dy))
+  const w=Math.min(ctx.canvas.width,Math.floor(x+dx))-left
+  const h=Math.min(ctx.canvas.height,Math.floor(y+dy))-top
+  const r=ppi/300
+  if(w<=2*r||h<=2*r)return
+  const image=ctx.getImageData(left,top,w,h),data=image.data
+  const Y=new Uint8Array(w*h)
+  for(let j=0,k=0;j<Y.length;j++,k+=4)Y[j]=(54*data[k]+183*data[k+1]+19*data[k+2]+128)>>8
+  const stride=w*r
+  for(let v=r;v<h-r;v++){
+    for(let u=r,j=v*w+r;u<w-r;u++,j++){
+      const lum=Y[j],a=Y[j-r],b=Y[j+r],d=Y[j-stride],e=Y[j+stride]
+      const diagonals=Y[j-stride-r]+Y[j-stride+r]+Y[j+stride-r]+Y[j+stride+r]
+      // Keep the radius fixed in print units across 300 / 600 ppi.
+      const detail=(12*lum-2*(a+b+d+e)-diagonals)/16
+      const mag=Math.abs(detail)
+      if(mag<1.6)continue
+      const delta=Math.sign(detail)*Math.min(12,(mag-1.6)*.77)
+      // Limit overshoot on text, hair, and high-contrast boundaries.
+      const gain=clamp(delta,Math.min(a,b,d,e,lum)-lum-3,Math.max(a,b,d,e,lum)-lum+3)
+      const i=j*4
+      data[i]+=gain;data[i+1]+=gain;data[i+2]+=gain
+    }
+  }
+  ctx.putImageData(image,left,top)
+}
+
+// The effective sampling density after crop/rotation is determined by the
+// source-to-mm transform. Duplicating a four-cut strip doesn't add a warning.
+function printSources(pages){
+  const photos=new Map()
+  for(const page of pages)for(const card of cardsFor(page))for(const f of card.frames){
+    const p=photoAt(f.index)
+    if(!p||photos.has(f.index))continue
+    const {factor,c}=getFit(f,p)
+    const ppi=25.4/factor
+    photos.set(f.index,{index:f.index,ppi,zoom:c.z})
+  }
+  return [...photos.values()].sort((a,b)=>a.ppi-b.ppi)
 }
 
 // Build the imprint in the card's upright millimetre coordinate system.
@@ -1920,7 +2052,7 @@ function toast(msg,delay=3000){
   if(delay)timer=setTimeout(()=>$('toast').hidden=true,delay)
 }
 function openModal(title,body){
-  $('dialog').classList.remove('galleryDialog','filmDialog','tripDialog');$('modalTitle').textContent=title;$('modalBody').innerHTML=body
+  $('dialog').classList.remove('galleryDialog','filmDialog','tripDialog','exportDialog');$('modalTitle').textContent=title;$('modalBody').innerHTML=body
   if(!$('dialog').open)$('dialog').showModal()
   $('dialog').scrollTop=0
 }
@@ -2454,46 +2586,52 @@ const Film=(()=>{
   for(const p of Object.values(profiles))p.luts=[curve(p.r),curve(p.g),curve(p.b)]
   // Separable low-pass at a fixed physical radius. The narrow pass diffuses
   // hard digital edges, the wider pass contributes to the glow around lights.
-  function blurY(src,w,h,r){
-    const tmp=new Float32Array(src.length),out=new Float32Array(src.length)
-    const k=1/(r*2+1)
-    for(let y=0;y<h;y++){
-      const j=y*w
+  // A ring of filtered rows avoids four full-frame floating point buffers
+  // on mobile. The caller advances one scanline at a time.
+  function blurRows(src,w,h,r){
+    const n=r*2+1, ring=new Float32Array(w*n),sum=new Float64Array(w)
+    let cursor=0
+    function add(y){
+      const j=clamp(y,0,h-1)*w
       let m=src[j]*(r+1)
       for(let i=1;i<=r;i++)m+=src[j+i]
       for(let x=0;x<w;x++){
-        tmp[j+x]=m*k
+        sum[x]-=ring[cursor+x]
+        ring[cursor+x]=m/n
+        sum[x]+=ring[cursor+x]
         m+=src[j+Math.min(w-1,x+r+1)]-src[j+Math.max(0,x-r)]
       }
+      cursor=(cursor+w)%ring.length
     }
-    for(let x=0;x<w;x++){
-      let m=tmp[x]*(r+1)
-      for(let i=1;i<=r;i++)m+=tmp[x+i*w]
-      for(let y=0,i=x;y<h;y++,i+=w){
-        out[i]=m*k
-        m+=tmp[x+Math.min(h-1,y+r+1)*w]-tmp[x+Math.max(0,y-r)*w]
-      }
+    for(let i=-r;i<r;i++)add(i)
+    const row=new Float32Array(w)
+    return y=>{
+      add(y+r)
+      for(let x=0;x<w;x++)row[x]=sum[x]/n
+      return row
     }
-    return out
   }
-  function process(ctx,w,h,p,film){
+  function process(ctx,w,h,p,film,output){
     const cfg=profiles[film.look],amt=film.amount/100
     const [R,G,B]=cfg.luts,random=generator(110131+37*p.id)
     const im=ctx.getImageData(0,0,w,h),data=im.data
     const lum=new Float32Array(w*h)
     for(let n=0,k=0;n<lum.length;n++,k+=4)lum[n]=(data[k]*54+data[k+1]*183+data[k+2]*19)/256
-    const soft=blurY(lum,w,h,1),aura=blurY(lum,w,h,6)
+    const scale=(output?.ppi||300)/300
+    const softRow=blurRows(lum,w,h,scale),glowRow=blurRows(lum,w,h,6*scale)
+    const diffusion=output?.sharp ? .12 : .45
     let n=0,k=0
     for(let y=0;y<h;y++){
+      const soft=softRow(y),aura=glowRow(y)
       const dy=(y+.5)/h-.48,yy=dy*dy
       for(let x=0;x<w;x++,n++,k+=4){
         if(data[k+3]===0)continue
         const r=data[k],g=data[k+1],b=data[k+2],v=lum[n]
         const dx=(x+.5)/w-.5,dist=2*(dx*dx+yy)
         const edge=dist*dist*cfg.vignette*(.35+v/315)
-        const bloom=Math.max(0,aura[n]-153)*cfg.glow*(1-v/290)
+        const bloom=Math.max(0,aura[x]-153)*cfg.glow*(1-v/290)
         const noise=(random()+random()+random()-1.5)*2*cfg.grain*(.72+.28*Math.sin(v*.0123))
-        const detail=(soft[n]-v)*.45+(aura[n]-v)*.085
+        const detail=(soft[x]-v)*diffusion+(aura[x]-v)*.085
         const lift=detail+bloom-edge+noise
         // Preserve more of the original chroma along the skin-tone axis.
         const skin=r>g&&g>b&&r-b>18&&r-g<82&&v>60
@@ -2509,17 +2647,19 @@ const Film=(()=>{
     }
     ctx.putImageData(im,0,0)
   }
-  function prepare(f,p,theme,film){
-    const c=cropFor(p),w=Math.round(f.w*dpi),h=Math.round(f.h*dpi)
+  function prepare(f,p,film,output){
+    const rate=output?output.ppi/25.4:dpi
+    const c=cropFor(p),w=Math.round(f.w*rate),h=Math.round(f.h*rate)
     const key=[p.id,w,h,c.x,c.y,c.z,c.turn,+c.fit,film.look,film.amount].join('|')
-    if(cache.has(key)){
+    if(!output&&cache.has(key)){
       const item=cache.get(key);cache.delete(key);cache.set(key,item);return item
     }
     const tile=newCanvas(w,h),ctx=tile.getContext('2d',{willReadFrequently:true})
     ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high'
     ctx.scale(w/f.w,h/f.h)
     drawPhoto(ctx,{...f,x:0,y:0},p,{base:'rgba(0,0,0,0)'})
-    process(ctx,w,h,p,film)
+    process(ctx,w,h,p,film,output)
+    if(output)return tile
     // Bound retained bitmap memory even when printing a large batch.
     while(cache.size>=5){
       const id=cache.keys().next().value,old=cache.get(id)
@@ -2559,8 +2699,8 @@ const Film=(()=>{
     c.fillStyle=c.createPattern(fibers,'repeat');c.fillRect(0,0,w*dpi,h*dpi)
     c.restore()
   }
-  function photo(ctx,f,p,theme,film){
-    const tile=prepare(f,p,theme,film),s=film.amount/100
+  function photo(ctx,f,p,theme,film,output){
+    const tile=prepare(f,p,film,output),s=film.amount/100
     ctx.save()
     ctx.translate(f.x,f.y)
     const w=f.w,h=f.h
@@ -2570,6 +2710,7 @@ const Film=(()=>{
     ctx.clip()
     if(cropFor(p).fit){ctx.fillStyle=theme.base;ctx.fillRect(0,0,w,h)}
     ctx.drawImage(tile,0,0,w,h)
+    if(output)tile.width=tile.height=0
     if(film.paper){
       // A very narrow recessed lip on the image side of the edge.
       for(const [dx,dy,length,opacity] of [[1,0,.38,.24],[0,1,.48,.31],[-1,0,.18,.1],[0,-1,.19,.12]]){
@@ -2652,7 +2793,7 @@ on('filmEdit',()=>{
         <canvas id="trialProof" aria-label="左原图右仿拍立得，同一张纸"></canvas>
         <div><p>同一张照片，左侧原图，右侧为当前效果。${wideSpec()?'两张均按 WIDE 的 80% 排版，单张 86.4 × 68.8 mm。':'两张按当前成品尺寸排版。'}</p>
         <div class="row"><button id="jpgTrial" class="secondary">${icon('download')} JPG</button><button id="pdfTrial" class="secondary">${icon('download')} PDF</button></div>
-        <small id="trialStatus" role="status">按对应格式应用已保存的校准。</small></div>
+        <small id="trialStatus" role="status">按当前画质和对应格式的校准导出。</small></div>
       </div></details>
     <div class="dialogBtns"><button class="secondary" id="cancelFilm">取消</button><button class="primary" id="applyFilm">应用效果</button></div>`)
   $('dialog').classList.add('filmDialog')
@@ -2678,21 +2819,26 @@ on('filmEdit',()=>{
   const trial={cards:filmTrialCards(active),film:draft}
   function trialView(){
     drawPage($('trialProof'),state.page,false,null,trial)
-    $('trialStatus').textContent='导出时使用对应格式已保存的校准。'
+    $('trialStatus').textContent=printOptions.ppi+' ppi'+(printOptions.sharp?' · 两张均轻度锐化':'')+' · 按对应格式应用校准。'
   }
   $('trial').ontoggle=()=>{
     if(!$('trial')?.open)return
     trialView()
     $('applyFilm').scrollIntoView({block:'nearest'})
   }
-  function getTrial(fmt){
-    const canvas=newCanvas(1,1)
+  async function getTrial(fmt){
+    const canvas=newCanvas(1,1),output={...printOptions},status=$('trialStatus')
+    const buttons=[$('jpgTrial'),$('pdfTrial')]
+    buttons.forEach(b=>b.disabled=true)
     try{
-      drawPage(canvas,state.page,false,profile(fmt),trial)
-      saveFiles([PaperFiles.jpeg(canvas)],fmt,'CP1500-test-'+(wideSpec()?'WIDE-80pct-':'')+draft.look+'-'+draft.amount)
-      $('trialStatus').textContent='已生成 '+fmt.toUpperCase()+' · '+(profile(fmt)?'已应用校准':'未启用校准')
-    }catch(e){$('trialStatus').textContent='导出失败，请重试。'}
-    finally{canvas.width=canvas.height=0}
+      status.textContent='正在生成试印页…'
+      drawPage(canvas,state.page,false,profile(fmt),trial,output)
+      const jpg=await PaperFiles.jpeg(canvas,output.ppi)
+      if(!status.isConnected||!$('dialog').open)return
+      saveFiles([jpg],fmt,'CP1500-test-'+(wideSpec()?'WIDE-80pct-':'')+draft.look+'-'+draft.amount+'-'+output.ppi+'ppi')
+      status.textContent='已生成 '+fmt.toUpperCase()+' · '+output.ppi+' ppi · '+(profile(fmt)?'已应用校准':'未启用校准')
+    }catch(e){status.textContent='导出失败，请在导出设置选择标准画质后重试。'}
+    finally{canvas.width=canvas.height=0;buttons.forEach(b=>b.disabled=false)}
   }
   on('jpgTrial',()=>getTrial('jpg'));on('pdfTrial',()=>getTrial('pdf'))
   let pending=false
@@ -2944,6 +3090,10 @@ function guide(){
     <p>点“旅行落款”里的“日期与地点”，单独填写或把地点、日期分别填到全部页。地点由你填写。JPG、PNG 和 WebP 照片带有可读的 EXIF 拍摄日期时会自动填入，时刻可选。采用相机记录的本地时间，不读取 GPS。其他格式或缺少拍摄日期时请手填。</p>
     <p>“底部文字”默认关闭。没有题字时，旅行落款可以选“右下角”或“居中单行”。选“自动”时，纯色横版靠右，竖版、四格和图案框居中，过长时可自动分行。填写底部文字后，落款会随题字排版。</p>
     <p>人生四格每条共用一份落款，和题字一样跟随该条的第一张照片。空间不足会简化邮戳或跳过落款，不会改变照片大小。导出前请检查地名和日期。</p>
+    <h3>怎么让成片更清楚？</h3>
+    <p>导入相册原图，尽量少放大裁切。点“导出”查看照片裁切后每英寸还剩多少像素（ppi）。低于 300 ppi 时，点照片编号返回调整，减小放大倍数或换用原图。</p>
+    <p>高清按 600 ppi 从原图合成整页，标准按 300 ppi 合成。CP1500 的打印分辨率是 300 × 300 dpi。高清可以给打印软件缩放时保留更多细节，无法找回原图中已经模糊的部分。</p>
+    <p>轻度锐化只处理照片。仿拍立得会有柔光与颗粒，追求清晰时可以关闭。导出后请用原始文件打印，避免截图或通过聊天软件压缩转发。</p>
     <h3>2　首次使用建议校准</h3>
     <p>无边距打印可能放大并裁边。若要放进卡套，请用同一设备、软件、纸张和打印选项试印校准页。按相纸方向和文件类型分别记录。拍立得横竖版都用同一张横向相纸，无需为横照重复校准。</p>
     <button class="secondary" id="guideCal">${icon('ruler')}打印尺寸校准</button>
@@ -2966,8 +3116,9 @@ function reference(){
   const {W,H}=layout(),w=W>H?120:80,h=W>H?80:120
   return {w,h,x:(W-w)/2,y:(H-h)/2}
 }
-function calibrationSheet(){
-  const {W,H,px,py}=layout(),{x,y,w,h}=reference()
+async function calibrationSheet(){
+  const {W,H}=layout(),{x,y,w,h}=reference()
+  const {ppi}=printOptions,{px,py}=printPixels({W,H},ppi)
   const canvas=newCanvas(px,py),c=canvas.getContext('2d',{alpha:false})
   c.scale(px/W,py/H);c.fillStyle='white';c.fillRect(0,0,W,H)
   c.fillStyle='#171717';c.strokeStyle='#151515';c.lineWidth=.18
@@ -2988,8 +3139,8 @@ function calibrationSheet(){
   label('撕掉纸边，测量黑框两侧线中心之间的距离',W/2,H/2+11,2.9)
   label('实测宽  ______  mm       实测高  ______  mm',W/2,H/2+21,2.8)
   label('左边距  ______  mm       上边距  ______  mm',W/2,H/2+29,2.8)
-  label('相纸  '+W+' × '+H+' mm    /    300 dpi    /    未补偿',W/2,H-y/2,2.6)
-  return PaperFiles.jpeg(canvas)
+  label('相纸  '+W+' × '+H+' mm    /    '+ppi+' ppi    /    未补偿',W/2,H-y/2,2.6)
+  try{return await PaperFiles.jpeg(canvas,ppi)}finally{canvas.width=canvas.height=0}
 }
 function persist(){
   try{localStorage.setItem(calibrationKey,JSON.stringify(profiles));return true}
@@ -3016,7 +3167,15 @@ function calibrate(fmt='jpg'){
   </form>`)
   $('calFormat').value=fmt
   change('calFormat',e=>calibrate(e.target.value))
-  on('getTest',()=>saveFiles([calibrationSheet()],fmt,'CP1500-test-'+W+'x'+H))
+  on('getTest',async e=>{
+    const button=e.currentTarget
+    button.disabled=true
+    try{
+      const test=await calibrationSheet()
+      if(button.isConnected&&$('dialog').open)saveFiles([test],fmt,'CP1500-test-'+W+'x'+H)
+    }catch(err){if(button.isConnected)$('calError').textContent=err.message}
+    finally{button.disabled=false}
+  })
   for(const id of ['measW','measH'])$(id).required=true
   const calc=()=>{
     const [mw,mh,left,top]=['measW','measH','measL','measT'].map(id=>$(id).value===''?null:$(id).valueAsNumber)
@@ -3052,19 +3211,96 @@ function checkExtents(c,pad=0){
 }
 let lastType='jpg'
 on('export',()=>exportDialog(lastType))
+
+function sourceReport(pages){
+  const items=printSources(pages)
+  const low=items.filter(m=>Math.round(m.ppi)<300)
+  $('sourceReport').classList.toggle('caution',!!low.length)
+  $('sourceSummary').textContent=low.length
+    ? low.length+' 张照片低于 300 ppi · 去调整'
+    : '裁切后最低 '+Math.round(items[0].ppi)+' ppi · 查看详情'
+  $('sourceHelp').textContent=low.length?'优先换用相册原图，或减小放大倍数。提高导出像素无法补回原图缺少的细节。':'按原始像素和当前裁切估算。数值越高，可用于打印的细节越多。'
+  $('sourceRows').replaceChildren(...items.map(({index,ppi,zoom})=>{
+    const row=document.createElement('button')
+    row.className='sourceRow'
+    const rounded=Math.round(ppi)
+    row.dataset.source=index
+    row.innerHTML='<img alt=""><span>第 '+(index+1)+' 张</span><span>'+Math.round(zoom*100)+'%</span><b>'+rounded+' ppi</b>'+icon('next')
+    row.firstChild.src=assets.get(photoAt(index).id).thumb
+    row.classList.toggle('low',rounded<300)
+    row.title='调整第 '+(index+1)+' 张照片'
+    row.onclick=()=>{closeModal();selectFromLibrary(index)}
+    return row
+  }))
+}
+
 function exportDialog(fmt){
   if(!state.photos.length){toast('请先导入要打印的照片');switchTab('library');return}
-  const l=layout()
+  const l=layout(),cards=cardsFor(state.page)
+  const example=cards.find(c=>c.frames.some(f=>f.index===chosen))||cards[0]
+  const title=l.fixed?(l.fixed.scale===1?'WIDE 原尺寸':'WIDE 80%'):Layouts[state.key].name
   openModal('导出打印文件',`
-    <p>Postcard　${l.W} × ${l.H} mm　·　300 dpi<br>${l.fixed?(l.fixed.scale===1?'WIDE 原尺寸':'WIDE 80%'):Layouts[state.key].name}　${finishedLabel()}　·　${themeFor().name}${currentFilm()?'<br>仿拍立得 · '+Film.profiles[currentFilm().look].name+' '+currentFilm().amount+'%'+(currentFilm().paper?' · 纸面细纹':''):''}</p>
-    <canvas id="paperProof" aria-label="当前页打印方向预览"></canvas>
-    <label class="radio"><input type="radio" name="format" value="jpg"><span>JPG 原图<small>${l.px} × ${l.py} px，适合手机和佳能应用</small></span></label>
-    <label class="radio"><input type="radio" name="format" value="pdf"><span>PDF 打印文件<small>保留实际页面尺寸，适合电脑打印</small></span></label>
-    <div class="select"><select id="range" aria-label="导出页码"><option value="one">当前页　（第 ${state.page+1} 页）</option>${l.pages>1?`<option value="all">全部 ${l.pages} 页</option>`:''}</select>${icon('down')}</div>
+    <div class="paperHeader">
+      <canvas id="paperProof" aria-label="当前页打印方向预览"></canvas>
+      <div><b>Postcard · <span>${l.W}×${l.H} mm</span></b>
+        <div>${title} · ${themeFor().name}</div>
+        <div id="exportPixels" aria-live="polite"></div>
+      </div>
+    </div>
+    <div class="qualityOptions" role="group" aria-label="整页导出画质">
+      <button data-ppi="600">高清 <span>600 ppi</span></button>
+      <button data-ppi="300">标准 <span>300 ppi</span></button>
+    </div>
+    <div id="resolutionHint"></div>
+    <div class="toggle sharpRow">
+      <label for="printSharp">轻度锐化</label>
+      <button id="compareSharp" class="subtle small" aria-expanded="false" aria-controls="sharpTrial">同纸试印 ${icon('down')}</button>
+      <input type="checkbox" id="printSharp" role="switch">
+    </div>
+    <div id="sharpTrial" hidden>
+      <span>用第 ${example.start+1} ${l.rows===1?'张照片':'张起的四格'}对比。左边不锐化，右边轻度锐化。${currentFilm()?'右边同时减弱柔光。':''}${l.fixed?'两张均按 WIDE 80% 排版。':''}</span>
+      <button id="getSharp" class="secondary"></button>
+    </div>
+    <details id="sourceReport">
+      <summary>${icon('images')}<span id="sourceSummary"></span>${icon('down')}</summary>
+      <div id="sourceHelp"></div><div id="sourceRows"></div>
+    </details>
+    <div class="fileChoices">
+      <label class="radio"><input type="radio" name="format" value="jpg"><span>JPG<small>手机打印</small></span></label>
+      <label class="radio"><input type="radio" name="format" value="pdf"><span>PDF<small>按实际尺寸</small></span></label>
+    </div>
+    <div class="select" ${l.pages===1?'hidden':''}><select id="range" aria-label="导出页码"><option value="one">当前页　（第 ${state.page+1} 页）</option>${l.pages>1?`<option value="all">全部 ${l.pages} 页</option>`:''}</select>${icon('down')}</div>
+    <div id="batchHint" hidden>高清文件较大，手机内存不足时可逐页下载，或改用标准画质。</div>
     <div class="note" id="exportNote"></div>
-    <p class="muted">选择 P Size / Postcard，单张整页打印。可选时设为实际大小 100%，避免再次拼图或裁剪。</p>
     <p class="error" id="exportError"></p>
     <div class="dialogBtns"><button class="secondary" id="exportCal">${icon('ruler')}尺寸校准</button><button class="primary" id="saveFile">${icon('download')}<span id="saveLabel"></span></button></div>`)
+  $('dialog').classList.add('exportDialog')
+  const sharp=$('printSharp')
+  sharp.checked=printOptions.sharp
+  sharp.onchange=()=>{printOptions.sharp=sharp.checked;info()}
+  on('compareSharp',()=>{
+    const trial=$('sharpTrial')
+    trial.hidden=!trial.hidden
+    $('compareSharp').setAttribute('aria-expanded',!trial.hidden)
+  })
+  function batchHint(){
+    $('batchHint').hidden=printOptions.ppi!==600||$('range').value!=='all'||l.pages<5
+  }
+  function setQuality(ppi){
+    printOptions.ppi=ppi
+    $('density').textContent=ppi+' ppi'
+    const {px,py}=printPixels(l,ppi)
+    $('exportPixels').textContent=px+' × '+py+' px'
+    for(const button of all('[data-ppi]')){
+      button.setAttribute('aria-pressed',Number(button.dataset.ppi)===ppi)
+    }
+    $('resolutionHint').textContent=ppi===600?'原图合成，CP1500 打印精度为 300 dpi。':'匹配 CP1500 的 300 dpi，适合批量导出。'
+    batchHint()
+    $('exportError').textContent=''
+  }
+  all('[data-ppi]').forEach(b=>b.onclick=()=>setQuality(Number(b.dataset.ppi)))
+  setQuality(printOptions.ppi)
+  const pageList=()=>$('range').value==='all'?Array.from({length:l.pages},(_,i)=>i):[state.page]
   const info=()=>{
     const multi=$('range').value==='all',name=fmt.toUpperCase(),c=profile(fmt)
     const flag=checkExtents(c)
@@ -3076,7 +3312,7 @@ function exportDialog(fmt){
     else if(c)notes.push('已应用 '+name+' 尺寸校准。请保持与试印时相同的打印设置。')
     else notes.push('尚未校准。无边距打印可能放大画面，精确裁切前建议先校准。')
     if(!flag&&style().marks&&checkExtents(c,cutWidth)&&(l.columns===1||l.gutter>0))notes.push('裁切线靠近纸边，可能印不全。')
-    const pages=multi?Array.from({length:l.pages},(_,i)=>i):[state.page]
+    const pages=pageList()
     if(style().travel.enabled){
       const trips=tripCards(pages).map(box=>tripPlan(box)).filter(Boolean)
       const skipped=trips.filter(t=>t.skip).length
@@ -3085,42 +3321,54 @@ function exportDialog(fmt){
     }
     if(state.key==='instant'&&pages.some(i=>cardsFor(i).some(b=>photoAt(b.start)&&b.spin)))notes.unshift('横版卡片已整体旋转排入相纸，裁下后逆时针转 90° 即可正读。')
     if(style().marks)notes.push(l.columns===2&&l.gutter===0?(l.h===l.H?'沿共用中线裁开。':'先沿上下灰线内沿裁切，再沿共用中线裁开。'):'贴裁切线内沿下刀，灰线留在废边。')
+    if(currentFilm())notes.push(sharp.checked?'锐化会减弱仿拍立得的柔光。优先保留细节可关闭仿拍立得。':'仿拍立得会加入柔光和颗粒。优先保留细节可关闭此效果。')
+    batchHint()
     drawPage($('paperProof'),state.page,false,c)
-    const lowRes=pages.some(i=>cardsFor(i).some(b=>b.frames.some(f=>{
-      const p=photoAt(f.index);return p&&25.4/getFit(f,p).factor<180
-    })))
-    if(lowRes)notes.push('部分照片放大后不足 180 dpi，建议减小缩放或替换为原图。')
+    sourceReport(pages)
     $('exportNote').textContent=notes.join(' ')
     $('saveLabel').textContent=multi&&fmt==='jpg'?'下载 JPG 压缩包':'下载 '+name
-    return pages
+    $('getSharp').textContent='下载 '+name+' 对照页'
   }
   all('[name=format]').forEach(input=>{input.checked=input.value===fmt;input.onchange=()=>{lastType=fmt=input.value;info()}})
   info();change('range',info)
   on('exportCal',()=>calibrate(fmt))
-  on('saveFile',async()=>{
-    const pages=info(),button=$('saveFile'),data=[],c=profile(fmt)
-    button.disabled=true;$('exportCal').disabled=true;$('range').disabled=true
-    all('[name=format]').forEach(input=>input.disabled=true)
-    const canvas=newCanvas(l.px,l.py)
+  on('saveFile',()=>generate(false))
+  on('getSharp',()=>generate(true))
+  async function generate(proof){
+    const pages=proof?[state.page]:pageList(),data=[],c=profile(fmt),output={...printOptions}
+    const pair=proof?{cards:filmTrialCards(example),compareSharp:true}:null
+    const controls=all('#modalBody input,#modalBody button,#modalBody select')
+    const label=proof?$('getSharp'):$('saveLabel'),normal=label.textContent
+    const stillOpen=()=>label.isConnected&&$('dialog').open
+    controls.forEach(input=>input.disabled=true)
+    $('exportError').textContent=''
+    const canvas=newCanvas(1,1)
     try{
       await document.fonts.ready
+      Film.clear()
       for(const p of pages){
-        if(!$('dialog').open||!button.isConnected)return
-        $('saveLabel').textContent='生成中 '+(data.length+1)+' / '+pages.length
-        if(pages.length>1)await new Promise(resolve=>setTimeout(resolve,8))
-        data.push(PaperFiles.jpeg(drawPage(canvas,p,false,c)))
+        if(!stillOpen())return
+        label.textContent='生成中 '+(data.length+1)+' / '+pages.length
+        await new Promise(resolve=>setTimeout(resolve,16))
+        if(!stillOpen())return
+        drawPage(canvas,p,false,c,pair,output)
+        const jpg=await PaperFiles.jpeg(canvas,output.ppi)
+        data.push(pages.length>1?PaperFiles.batchPage(jpg,fmt):jpg)
       }
+      canvas.width=canvas.height=0
+      if(!stillOpen())return
       const name=l.fixed?'WIDE-'+(l.fixed.scale===1?'108x86':'80pct'):state.key+'-'+l.w+'x'+l.h
-      const tag='CP1500-'+name+(currentFilm()?'-'+currentFilm().look+'-'+currentFilm().amount:'')+(pages.length===1?'-p'+(pages[0]+1):'')
-      saveFiles(data,fmt,tag);closeModal();toast('已生成 '+pages.length+' 页打印文件')
+      const tag='CP1500-'+(proof?'sharp-test':name)+'-'+output.ppi+'ppi'+(!proof&&output.sharp?'-sharp':'')+(currentFilm()?'-'+currentFilm().look+'-'+currentFilm().amount:'')+(pages.length===1?'-p'+(pages[0]+1):'')
+      saveFiles(data,fmt,tag)
+      closeModal();toast(proof?'已生成对照页，左侧未锐化，右侧轻度锐化':'已生成 '+pages.length+' 页 · '+output.ppi+' ppi')
     }catch(e){
-      if(button.isConnected){
-        $('exportError').textContent='导出失败，可改为逐页导出。'+e.message
-        button.disabled=false;$('exportCal').disabled=false;$('range').disabled=false
-        all('[name=format]').forEach(input=>input.disabled=false);info()
-      }
-    }finally{canvas.width=canvas.height=0}
-  })
+      if(stillOpen())$('exportError').textContent='导出失败，请选择标准画质或逐页导出。'+e.message
+    }finally{
+      canvas.width=canvas.height=0
+      controls.forEach(input=>input.disabled=false)
+      label.textContent=normal
+    }
+  }
 }
 
 start()
